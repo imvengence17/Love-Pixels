@@ -398,6 +398,10 @@
       if (state.revealStart !== null) {
         const elapsed = Math.max(0, now - state.revealStart);
         state.revealProgress = Math.min(1, elapsed / 2400);
+        if (state.revealProgress >= 0.98 && CONFIG.songUrl && !songAutoTriggered) {
+          songAutoTriggered = true;
+          tryAutoPlaySong();
+        }
       }
 
       // Always keep particles gently updated if active or transitioning
@@ -673,22 +677,49 @@
   });
 
   /* ------------------------------------------------------------------------
-     8. Custom Song or Late-Night Ambient Pad (Web Audio API + AnalyserNode)
+     8. Custom Song Auto-Play (on Portrait Complete) & Ambient Pad
      ------------------------------------------------------------------------ */
   let audioCtx = null;
   let audioGain = null;
   let audioAnalyser = null;
   let audioBins = null;
   let songElement = null;
+  let songSourceConnected = false;
+  let songAutoTriggered = false;
   let audioRunning = false;
 
   if (CONFIG.songUrl) {
     const label = audioToggle.querySelector(".pill-label");
     if (label) label.textContent = "song";
-    if (songPromptBtn) songPromptBtn.hidden = false;
+    songElement = new Audio(CONFIG.songUrl);
+    songElement.preload = "auto";
+    songElement.loop = true;
+    songElement.volume = 0.85;
+    songElement.setAttribute("playsinline", "");
   }
 
-  function initAudioGraph() {
+  function ensureAnalyserForSong() {
+    if (songSourceConnected || !songElement) return;
+    try {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      if (!audioCtx) audioCtx = new AudioContext();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      if (!audioAnalyser) {
+        audioAnalyser = audioCtx.createAnalyser();
+        audioAnalyser.fftSize = 64;
+        audioBins = new Uint8Array(audioAnalyser.frequencyBinCount);
+      }
+      const source = audioCtx.createMediaElementSource(songElement);
+      source.connect(audioAnalyser);
+      audioAnalyser.connect(audioCtx.destination);
+      songSourceConnected = true;
+    } catch (_) {
+      // Fallback: HTML5 <audio> continues playing directly without analyser
+    }
+  }
+
+  function initAmbientPadGraph() {
     if (audioCtx) return;
     const AudioContext = window.AudioContext || window.webkitAudioContext;
     if (!AudioContext) return;
@@ -701,66 +732,98 @@
     audioAnalyser.fftSize = 64;
     audioBins = new Uint8Array(audioAnalyser.frequencyBinCount);
 
-    if (CONFIG.songUrl) {
-      songElement = new Audio(CONFIG.songUrl);
-      songElement.crossOrigin = "anonymous";
-      songElement.loop = true;
-      const source = audioCtx.createMediaElementSource(songElement);
-      source.connect(audioGain);
-    } else {
-      const filter = audioCtx.createBiquadFilter();
-      filter.type = "lowpass";
-      filter.frequency.value = 420;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 420;
 
-      // Soft warm major-9th late-night chord (C3, G3, B3, D4)
-      const freqs = [130.81, 196.0, 246.94, 293.66];
-      freqs.forEach((f, idx) => {
-        const osc = audioCtx.createOscillator();
-        osc.type = idx % 2 === 0 ? "sine" : "triangle";
-        osc.frequency.value = f;
-        osc.detune.value = (idx - 1.5) * 4;
-        const oscGain = audioCtx.createGain();
-        oscGain.gain.value = 0.08;
-        osc.connect(oscGain);
-        oscGain.connect(filter);
-        osc.start();
-      });
+    // Soft warm major-9th late-night chord (C3, G3, B3, D4)
+    const freqs = [130.81, 196.0, 246.94, 293.66];
+    freqs.forEach((f, idx) => {
+      const osc = audioCtx.createOscillator();
+      osc.type = idx % 2 === 0 ? "sine" : "triangle";
+      osc.frequency.value = f;
+      osc.detune.value = (idx - 1.5) * 4;
+      const oscGain = audioCtx.createGain();
+      oscGain.gain.value = 0.08;
+      osc.connect(oscGain);
+      oscGain.connect(filter);
+      osc.start();
+    });
 
-      filter.connect(audioGain);
-    }
-
+    filter.connect(audioGain);
     audioGain.connect(audioAnalyser);
     audioAnalyser.connect(audioCtx.destination);
   }
 
-  function toggleAmbientAudio(forcePlay = false) {
-    initAudioGraph();
-    if (!audioCtx) return;
+  function unlockSongOnFirstGesture() {
+    const onGesture = () => {
+      document.removeEventListener("pointerdown", onGesture);
+      document.removeEventListener("touchstart", onGesture);
+      document.removeEventListener("keydown", onGesture);
+      if (songElement && !audioRunning) {
+        toggleAmbientAudio(true);
+      }
+    };
+    document.addEventListener("pointerdown", onGesture, { once: true });
+    document.addEventListener("touchstart", onGesture, { once: true, passive: true });
+    document.addEventListener("keydown", onGesture, { once: true });
+  }
 
+  function tryAutoPlaySong() {
+    if (!songElement) return;
+    songElement.volume = 0.85;
+    const playPromise = songElement.play();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise
+        .then(() => {
+          audioRunning = true;
+          audioToggle.setAttribute("aria-pressed", "true");
+          if (songPromptBtn) songPromptBtn.hidden = true;
+          ensureAnalyserForSong();
+        })
+        .catch(() => {
+          // Browser blocked unmuted autoplay until first tap
+          if (songPromptBtn) songPromptBtn.hidden = false;
+          unlockSongOnFirstGesture();
+        });
+    }
+  }
+
+  function toggleAmbientAudio(forcePlay = false) {
+    if (songElement) {
+      const nextState = forcePlay ? true : !audioRunning;
+      if (nextState) {
+        songElement.volume = 0.85;
+        songElement
+          .play()
+          .then(() => {
+            audioRunning = true;
+            audioToggle.setAttribute("aria-pressed", "true");
+            if (songPromptBtn) songPromptBtn.hidden = true;
+            ensureAnalyserForSong();
+          })
+          .catch(() => {
+            if (songPromptBtn) songPromptBtn.hidden = false;
+          });
+      } else {
+        songElement.pause();
+        audioRunning = false;
+        audioToggle.setAttribute("aria-pressed", "false");
+      }
+      return;
+    }
+
+    initAmbientPadGraph();
+    if (!audioCtx) return;
     if (audioCtx.state === "suspended") {
       audioCtx.resume();
     }
 
     audioRunning = forcePlay ? true : !audioRunning;
     audioToggle.setAttribute("aria-pressed", audioRunning ? "true" : "false");
-    if (songPromptBtn) songPromptBtn.hidden = true;
-
     const now = audioCtx.currentTime;
     audioGain.gain.cancelScheduledValues(now);
-
-    if (songElement) {
-      if (audioRunning) {
-        songElement.play().catch(() => {});
-        audioGain.gain.setTargetAtTime(0.85, now, 0.35);
-      } else {
-        audioGain.gain.setTargetAtTime(0.0001, now, 0.25);
-        setTimeout(() => {
-          if (!audioRunning && songElement) songElement.pause();
-        }, 300);
-      }
-    } else {
-      audioGain.gain.setTargetAtTime(audioRunning ? 0.18 : 0.0001, now, 0.6);
-    }
+    audioGain.gain.setTargetAtTime(audioRunning ? 0.18 : 0.0001, now, 0.6);
   }
 
   audioToggle.addEventListener("click", () => toggleAmbientAudio(false));
@@ -850,6 +913,20 @@
     surpriseForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (surpriseError) surpriseError.hidden = true;
+
+      const photoInput = document.getElementById("surprise-photo");
+      const songInput = document.getElementById("surprise-song");
+      const totalBytes =
+        (photoInput?.files?.[0]?.size || 0) + (songInput?.files?.[0]?.size || 0);
+      if (location.hostname.endsWith(".vercel.app") && totalBytes > 4.2 * 1024 * 1024) {
+        if (surpriseError) {
+          surpriseError.textContent =
+            "Photo + song exceed 4.2 MB (Vercel limit). Please use a smaller/trimmed MP3.";
+          surpriseError.hidden = false;
+        }
+        return;
+      }
+
       surpriseSubmit.disabled = true;
       surpriseForm.hidden = true;
       if (surpriseLoading) surpriseLoading.hidden = false;
@@ -862,9 +939,15 @@
           fetch("/api/surprise", { method: "POST", body: formData }),
           minDelay,
         ]);
-        const data = await res.json();
+        const isJson = res.headers.get("content-type")?.includes("application/json");
+        const data = isJson ? await res.json() : {};
         if (!res.ok) {
-          throw new Error(data.error || "Could not create surprise.");
+          throw new Error(
+            data.error ||
+              (res.status === 413
+                ? "File too large for server limit. Please use a smaller song."
+                : "Could not create surprise.")
+          );
         }
 
         if (surpriseLoading) surpriseLoading.hidden = true;

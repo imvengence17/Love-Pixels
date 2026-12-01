@@ -194,10 +194,10 @@ def serve_media(kind, filename):
     safe_name = secure_filename(filename)
     tmp_dir = os.path.join(tempfile.gettempdir(), "me_at_2am", kind)
     if os.path.exists(os.path.join(tmp_dir, safe_name)):
-        return send_from_directory(tmp_dir, safe_name)
+        return send_from_directory(tmp_dir, safe_name, conditional=True)
     static_dir = os.path.join(config.BASE_DIR, "static", kind)
     if os.path.exists(os.path.join(static_dir, safe_name)):
-        return send_from_directory(static_dir, safe_name)
+        return send_from_directory(static_dir, safe_name, conditional=True)
     abort(404)
 
 
