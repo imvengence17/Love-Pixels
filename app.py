@@ -7,6 +7,7 @@ custom audio/image uploads, and scannable QR code generation.
 import io
 import json
 import os
+import tempfile
 import uuid
 
 import qrcode
@@ -25,13 +26,37 @@ from werkzeug.utils import secure_filename
 
 import config
 
-app = Flask(__name__)
+app = Flask(
+    __name__,
+    template_folder=os.path.join(config.BASE_DIR, "templates"),
+    static_folder=os.path.join(config.BASE_DIR, "static"),
+)
 app.config["MAX_CONTENT_LENGTH"] = config.MAX_CONTENT_LENGTH
 app.config["IMAGE_FOLDER"] = config.IMAGE_FOLDER
 
-os.makedirs(config.IMAGE_FOLDER, exist_ok=True)
-os.makedirs(config.AUDIO_FOLDER, exist_ok=True)
-os.makedirs(config.SURPRISES_FOLDER, exist_ok=True)
+
+def _is_serverless_readonly() -> bool:
+    """Detect read-only serverless environments (e.g., Vercel) where only /tmp is writable."""
+    if os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        return True
+    try:
+        test_path = os.path.join(config.BASE_DIR, ".write_test")
+        with open(test_path, "w", encoding="utf-8") as f:
+            f.write("")
+        os.remove(test_path)
+        return False
+    except OSError:
+        return True
+
+
+def _get_writable_dir(subpath: str) -> str:
+    """Return a writable directory for runtime uploads (static/ locally, /tmp on serverless)."""
+    if not _is_serverless_readonly():
+        target = os.path.join(config.BASE_DIR, "static", subpath)
+    else:
+        target = os.path.join(tempfile.gettempdir(), "me_at_2am", subpath)
+    os.makedirs(target, exist_ok=True)
+    return target
 
 
 def _allowed_file(filename: str, allowed: set[str]) -> bool:
@@ -148,13 +173,32 @@ def personalized(name):
 def view_surprise(surprise_id):
     """Serve a saved surprise with its custom photo, song, name, and message."""
     safe_id = secure_filename(surprise_id)
-    meta_path = os.path.join(config.SURPRISES_FOLDER, f"{safe_id}.json")
-    if not os.path.exists(meta_path):
+    candidates = [
+        os.path.join(config.SURPRISES_FOLDER, f"{safe_id}.json"),
+        os.path.join(tempfile.gettempdir(), "me_at_2am", "surprises", f"{safe_id}.json"),
+    ]
+    meta_path = next((p for p in candidates if os.path.exists(p)), None)
+    if not meta_path:
         abort(404)
     with open(meta_path, "r", encoding="utf-8") as f:
         data = json.load(f)
     cfg = get_client_config(surprise_data=data)
     return render_template("index.html", app_config=cfg)
+
+
+@app.route("/media/<kind>/<path:filename>")
+def serve_media(kind, filename):
+    """Serve runtime-uploaded images or audio from static/ or /tmp fallback."""
+    if kind not in {"images", "audio"}:
+        abort(404)
+    safe_name = secure_filename(filename)
+    tmp_dir = os.path.join(tempfile.gettempdir(), "me_at_2am", kind)
+    if os.path.exists(os.path.join(tmp_dir, safe_name)):
+        return send_from_directory(tmp_dir, safe_name)
+    static_dir = os.path.join(config.BASE_DIR, "static", kind)
+    if os.path.exists(os.path.join(static_dir, safe_name)):
+        return send_from_directory(static_dir, safe_name)
+    abort(404)
 
 
 @app.route("/api/config")
@@ -176,9 +220,10 @@ def upload_portrait():
 
     ext = secure_filename(file.filename).rsplit(".", 1)[1].lower()
     target_name = f"uploaded_portrait.{ext}"
-    file.save(os.path.join(config.IMAGE_FOLDER, target_name))
+    img_dir = _get_writable_dir("images")
+    file.save(os.path.join(img_dir, target_name))
     return jsonify({
-        "portraitUrl": url_for("static", filename=f"images/{target_name}"),
+        "portraitUrl": url_for("serve_media", kind="images", filename=target_name),
         "filename": target_name,
     })
 
@@ -201,8 +246,9 @@ def create_surprise():
     surprise_id = uuid.uuid4().hex[:8]
     photo_ext = secure_filename(photo.filename).rsplit(".", 1)[1].lower()
     photo_name = f"surprise_{surprise_id}.{photo_ext}"
-    photo.save(os.path.join(config.IMAGE_FOLDER, photo_name))
-    portrait_url = url_for("static", filename=f"images/{photo_name}")
+    img_dir = _get_writable_dir("images")
+    photo.save(os.path.join(img_dir, photo_name))
+    portrait_url = url_for("serve_media", kind="images", filename=photo_name)
 
     song_url = None
     if "song" in request.files:
@@ -212,8 +258,9 @@ def create_surprise():
                 return jsonify({"error": "Song must be MP3, WAV, OGG, M4A, or AAC."}), 400
             song_ext = secure_filename(song.filename).rsplit(".", 1)[1].lower()
             song_name = f"surprise_{surprise_id}.{song_ext}"
-            song.save(os.path.join(config.AUDIO_FOLDER, song_name))
-            song_url = url_for("static", filename=f"audio/{song_name}")
+            audio_dir = _get_writable_dir("audio")
+            song.save(os.path.join(audio_dir, song_name))
+            song_url = url_for("serve_media", kind="audio", filename=song_name)
 
     name = _sanitize_name(request.form.get("name"))
     message = (request.form.get("message") or "").strip()[:800]
@@ -229,7 +276,8 @@ def create_surprise():
         "message": message,
         "mode": mode,
     }
-    meta_path = os.path.join(config.SURPRISES_FOLDER, f"{surprise_id}.json")
+    surprises_dir = _get_writable_dir("surprises")
+    meta_path = os.path.join(surprises_dir, f"{surprise_id}.json")
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
