@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Me at 2 AM — I coded my feelings for her</title>
+  <meta name="description" content="A late-night digital love letter written in pixels, particles, and code." />
+
+  <!-- Open Graph / Link Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Me at 2 AM" />
+  <meta property="og:description" content="I coded my feelings for her 💝" />
+  <meta property="og:image" content="{{ url_for('static', filename='images/portrait.jpg', _external=True) }}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Me at 2 AM" />
+  <meta name="twitter:description" content="I coded my feelings for her 💝" />
+
+  <!-- PWA Manifest & Icons -->
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/favicon.png') }}" />
+  <link rel="shortcut icon" href="{{ url_for('static', filename='images/favicon.ico') }}" />
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}" />
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/icon-192.png') }}" />
+
+  <!-- Google Fonts: Space Grotesk, Inter, JetBrains Mono, Orbitron -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=JetBrains+Mono:wght@300;400&family=Orbitron:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body class="is-loading">
+  <!-- Subtle ambient starfield / late-night dust -->
+  <canvas id="ambient-canvas" aria-hidden="true"></canvas>
+
+  <!-- Subtle analog film grain -->
+  <div class="film-grain" aria-hidden="true"></div>
+
+  <!-- Soft radial atmospheric glow -->
+  <div class="ambient-glow ambient-glow--rose" aria-hidden="true"></div>
+  <div class="ambient-glow ambient-glow--violet" aria-hidden="true"></div>
+
+  <!-- Minimal top bar -->
+  <header class="top-bar">
+    <button
+      id="secret-clock-trigger"
+      class="clock-badge"
+      type="button"
+      title="02:00 AM — click or press L"
+      aria-label="Open secret note"
+    >
+      <span class="clock-dot"></span>
+      <span class="clock-text">02:00 AM</span>
+    </button>
+
+    <div class="top-actions">
+      <button
+        id="save-snapshot"
+        class="icon-pill"
+        type="button"
+        title="Save current frame as PNG"
+        aria-label="Save portrait snapshot"
+      >
+        <span class="pill-icon" aria-hidden="true">↓</span>
+        <span class="pill-label">save</span>
+      </button>
+
+      <button
+        id="audio-toggle"
+        class="icon-pill"
+        type="button"
+        aria-pressed="false"
+        title="Toggle late-night ambient sound"
+      >
+        <span class="audio-bars" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </span>
+        <span class="pill-label">ambient</span>
+      </button>
+
+      <button
+        id="code-drawer-trigger"
+        class="icon-pill"
+        type="button"
+        title="Code behind the feeling"
+        aria-label="Open poetic code view"
+      >
+        <span class="pill-icon" aria-hidden="true">&lt;/&gt;</span>
+      </button>
+
+      <button
+        id="surprise-modal-trigger"
+        class="icon-pill icon-pill--accent"
+        type="button"
+        title="Create a surprise link & QR code"
+        aria-label="Create surprise QR code"
+      >
+        <span class="pill-icon" aria-hidden="true">⊞</span>
+        <span class="pill-label">surprise qr</span>
+      </button>
+
+      <button
+        id="secret-heart-trigger"
+        class="icon-pill icon-pill--heart"
+        type="button"
+        title="A quiet note (or press L)"
+        aria-label="Reveal hidden message"
+      >
+        ♡
+      </button>
+    </div>
+  </header>
+
+  <!-- Main fullscreen experience -->
+  <main class="stage">
+    <section class="hero" aria-label="Introduction">
+      <h1 class="hero-title">Me at 2 AM</h1>
+      <p class="hero-subtitle">
+        {% if app_config.recipientName %}
+          I coded my feelings for {{ app_config.recipientName }} 💝
+        {% else %}
+          I coded my feelings for her 💝
+        {% endif %}
+      </p>
+    </section>
+
+    <section class="portrait-section" aria-label="Digital Portrait">
+      <div id="portrait-container" class="portrait-container">
+        <canvas id="portrait-canvas"></canvas>
+        <div id="cursor-halo" class="cursor-halo" aria-hidden="true"></div>
+        <div id="conversion-loader" class="conversion-loader" aria-hidden="true">
+          <div class="conversion-sweep"></div>
+          <div class="conversion-pill">
+            <span class="orbital-spinner" aria-hidden="true"></span>
+            <span id="conversion-label" class="conversion-label">// initializing...</span>
+          </div>
+        </div>
+        <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+          <span>drop a photo to transform it</span>
+        </div>
+      </div>
+      <div id="chapter-dots" class="chapter-dots" hidden aria-label="Memory chapters"></div>
+      <button id="song-prompt" class="song-prompt" type="button" hidden>
+        ♪ tap to play her song
+      </button>
+      <p id="code-whisper" class="code-whisper" aria-live="polite"></p>
+    </section>
+
+    <!-- Minimal floating controls -->
+    <nav class="controls-dock" aria-label="Rendering modes">
+      <div class="mode-group" role="tablist" aria-label="Portrait rendering mode">
+        <button class="mode-btn" data-mode="particles" role="tab" aria-selected="false">
+          Particles
+        </button>
+        <button class="mode-btn" data-mode="constellation" role="tab" aria-selected="false">
+          Constellation
+        </button>
+        <button class="mode-btn" data-mode="ascii" role="tab" aria-selected="false">
+          ASCII
+        </button>
+        <button class="mode-btn" data-mode="pixel" role="tab" aria-selected="false">
+          Pixel
+        </button>
+        <button class="mode-btn" data-mode="original" role="tab" aria-selected="false">
+          Original
+        </button>
+      </div>
+
+      <span class="dock-divider" aria-hidden="true"></span>
+
+      <label class="upload-btn" title="Replace portrait image">
+        <input id="portrait-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+        <span>Upload</span>
+      </label>
+    </nav>
+  </main>
+
+  <!-- Subtle Secret Note Overlay -->
+  <div
+    id="secret-overlay"
+    class="secret-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="secret-title"
+    hidden
+  >
+    <div class="secret-card">
+      <button id="secret-close" class="secret-close" type="button" aria-label="Close note">
+        ×
+      </button>
+      <p class="secret-eyebrow">// 02:00:00.000</p>
+      <h2 id="secret-title" class="secret-title"></h2>
+      <p id="secret-body" class="secret-body"></p>
+      <p id="secret-signature" class="secret-signature"></p>
+    </div>
+  </div>
+
+  <!-- Poetic Code Drawer (</>) -->
+  <div
+    id="code-overlay"
+    class="secret-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Code behind the feeling"
+    hidden
+  >
+    <div class="secret-card code-card">
+      <button id="code-close" class="secret-close" type="button" aria-label="Close code view">
+        ×
+      </button>
+      <p class="secret-eyebrow">// feelings.py</p>
+      <pre id="poetic-code-pre" class="poetic-code"></pre>
+    </div>
+  </div>
+
+  <!-- Create Surprise & QR Code Modal -->
+  <div
+    id="surprise-overlay"
+    class="secret-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="surprise-modal-title"
+    hidden
+  >
+    <div class="secret-card surprise-card">
+      <button id="surprise-close" class="secret-close" type="button" aria-label="Close surprise creator">
+        ×
+      </button>
+      <p class="secret-eyebrow">// send a 2 AM surprise</p>
+      <h2 id="surprise-modal-title" class="secret-title">Create a QR Surprise</h2>
+
+      <form id="surprise-form" class="surprise-form">
+        <label class="field">
+          <span class="field-label">1. Portrait Photo *</span>
+          <input id="surprise-photo" name="portrait" type="file" accept="image/png,image/jpeg,image/webp" required />
+        </label>
+
+        <label class="field">
+          <span class="field-label">2. Song or Voice Note (optional)</span>
+          <input id="surprise-song" name="song" type="file" accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/aac,.mp3,.wav,.ogg,.m4a" />
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">Her Name (optional)</span>
+            <input id="surprise-name" name="name" type="text" maxlength="32" placeholder="e.g. Aria" />
+          </label>
+
+          <label class="field">
+            <span class="field-label">Opening Mode</span>
+            <select id="surprise-mode" name="mode">
+              <option value="particles">Particles</option>
+              <option value="constellation">Constellation</option>
+              <option value="ascii">ASCII</option>
+              <option value="pixel">Pixel</option>
+              <option value="original">Original</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Secret Note (optional)</span>
+          <textarea
+            id="surprise-message"
+            name="message"
+            rows="3"
+            maxlength="800"
+            placeholder="Write something she'll find at 2 AM..."
+          ></textarea>
+        </label>
+
+        <p id="surprise-error" class="surprise-error" hidden></p>
+
+        <button id="surprise-submit" class="primary-btn" type="submit">
+          Generate Surprise Link &amp; QR
+        </button>
+      </form>
+
+      <div id="surprise-loading" class="surprise-loading" hidden>
+        <span class="orbital-spinner orbital-spinner--lg" aria-hidden="true"></span>
+        <p class="conversion-label">// bundling photo, song &amp; qr...</p>
+      </div>
+
+      <div id="surprise-result" class="surprise-result" hidden>
+        <img id="surprise-qr-img" class="qr-preview" alt="Scannable QR code for your surprise" />
+        <p id="surprise-link-text" class="surprise-link-text"></p>
+        <div class="result-actions">
+          <button id="copy-surprise-link" class="secondary-btn" type="button">Copy Link</button>
+          <a id="download-qr-btn" class="secondary-btn" download="me-at-2am-qr.png" href="#">Download QR</a>
+          <button id="create-another-btn" class="secondary-btn" type="button">New</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Server-injected configuration from config.py -->
+  <script id="app-config" type="application/json">
+    {{ app_config | tojson }}
+  </script>
+
+  <script src="{{ url_for('static', filename='js/ascii.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/particles.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>

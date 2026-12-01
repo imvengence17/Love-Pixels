@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.env
+.venv/
+venv/
+static/surprises/*.json
+static/images/surprise_*
+static/images/uploaded_portrait.*
+static/audio/surprise_*
+.DS_Store
+Thumbs.db
