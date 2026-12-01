@@ -268,13 +268,20 @@
   function loadPortrait(url, label = "// transforming portrait...") {
     showConversionLoader(label, 950);
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    if (!url.startsWith("data:")) {
+      img.crossOrigin = "anonymous";
+    }
     img.onload = () => {
       state.image = img;
       processPortrait(img);
       triggerRiseAnimation();
       if (state.revealStart === null) {
         state.revealStart = performance.now() + 950;
+      }
+    };
+    img.onerror = () => {
+      if (url !== "/static/images/portrait.jpg") {
+        loadPortrait("/static/images/portrait.jpg", "// restoring fallback...");
       }
     };
     img.src = url;
@@ -696,6 +703,12 @@
     songElement.loop = true;
     songElement.volume = 0.85;
     songElement.setAttribute("playsinline", "");
+    songElement.addEventListener("error", () => {
+      // Fallback to built-in ambient pad if remote song is unavailable
+      songElement = null;
+      if (label) label.textContent = "ambient";
+      if (songPromptBtn) songPromptBtn.hidden = true;
+    });
   }
 
   function ensureAnalyserForSong() {

@@ -4,11 +4,13 @@ Serves the single-page experience, configuration, surprise creator,
 custom audio/image uploads, and scannable QR code generation.
 """
 
+import base64
 import io
 import json
 import os
 import tempfile
 import uuid
+from urllib.parse import urlencode
 
 import qrcode
 from flask import (
@@ -21,7 +23,7 @@ from flask import (
     send_from_directory,
     url_for,
 )
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 from werkzeug.utils import secure_filename
 
 import config
@@ -169,6 +171,30 @@ def personalized(name):
     return render_template("index.html", app_config=cfg)
 
 
+def _encode_stateless_photo(img_path: str) -> str:
+    """Create a compact URL-safe JPEG base64 thumbnail for stateless QR fallback."""
+    with Image.open(img_path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((110, 140), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=38, optimize=True)
+    return base64.urlsafe_b64encode(buf.getvalue()).decode("ascii").rstrip("=")
+
+
+def _decode_stateless_photo(b64url: str) -> str | None:
+    """Convert a URL-safe base64 JPEG string back to a data URI."""
+    clean = "".join(c for c in b64url if c.isalnum() or c in "-_")
+    if not clean:
+        return None
+    pad = "=" * (-len(clean) % 4)
+    try:
+        raw = base64.urlsafe_b64decode(clean + pad)
+        std_b64 = base64.b64encode(raw).decode("ascii")
+        return f"data:image/jpeg;base64,{std_b64}"
+    except Exception:
+        return None
+
+
 @app.route("/s/<surprise_id>")
 def view_surprise(surprise_id):
     """Serve a saved surprise with its custom photo, song, name, and message."""
@@ -178,10 +204,22 @@ def view_surprise(surprise_id):
         os.path.join(tempfile.gettempdir(), "me_at_2am", "surprises", f"{safe_id}.json"),
     ]
     meta_path = next((p for p in candidates if os.path.exists(p)), None)
-    if not meta_path:
-        abort(404)
-    with open(meta_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    if meta_path:
+        with open(meta_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    else:
+        # Stateless fallback when serverless /tmp is cold or on another instance
+        photo_data_uri = _decode_stateless_photo(request.args.get("p", ""))
+        if not photo_data_uri:
+            abort(404)
+        data = {
+            "id": safe_id,
+            "portraitUrl": photo_data_uri,
+            "songUrl": None,
+            "name": request.args.get("n"),
+            "mode": request.args.get("m", "particles"),
+            "message": request.args.get("t", ""),
+        }
     cfg = get_client_config(surprise_data=data)
     return render_template("index.html", app_config=cfg)
 
@@ -247,8 +285,14 @@ def create_surprise():
     photo_ext = secure_filename(photo.filename).rsplit(".", 1)[1].lower()
     photo_name = f"surprise_{surprise_id}.{photo_ext}"
     img_dir = _get_writable_dir("images")
-    photo.save(os.path.join(img_dir, photo_name))
+    saved_photo_path = os.path.join(img_dir, photo_name)
+    photo.save(saved_photo_path)
     portrait_url = url_for("serve_media", kind="images", filename=photo_name)
+
+    try:
+        stateless_photo = _encode_stateless_photo(saved_photo_path)
+    except Exception:
+        stateless_photo = ""
 
     song_url = None
     if "song" in request.files:
@@ -281,7 +325,18 @@ def create_surprise():
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
-    share_url = url_for("view_surprise", surprise_id=surprise_id, _external=True)
+    base_share_url = url_for("view_surprise", surprise_id=surprise_id, _external=True)
+    qr_params = {}
+    if stateless_photo:
+        qr_params["p"] = stateless_photo
+    if name:
+        qr_params["n"] = name
+    if mode != "particles":
+        qr_params["m"] = mode
+    if message:
+        qr_params["t"] = message[:180]
+    share_url = f"{base_share_url}?{urlencode(qr_params)}" if qr_params else base_share_url
+
     qr_url = url_for("generate_qr", url=share_url)
     return jsonify({
         "id": surprise_id,
@@ -296,13 +351,18 @@ def create_surprise():
 def generate_qr():
     """Generate a high-contrast dark-aesthetic scannable QR code PNG for a URL."""
     target_url = request.args.get("url", "").strip()
-    if not target_url or len(target_url) > 512:
+    if not target_url or len(target_url) > 3800:
         return jsonify({"error": "Missing or invalid url parameter."}), 400
 
+    ec = (
+        qrcode.constants.ERROR_CORRECT_L
+        if len(target_url) > 900
+        else qrcode.constants.ERROR_CORRECT_M
+    )
     qr = qrcode.QRCode(
         version=None,
-        error_correction=qrcode.constants.ERROR_CORRECT_M,
-        box_size=10,
+        error_correction=ec,
+        box_size=8,
         border=3,
     )
     qr.add_data(target_url)
