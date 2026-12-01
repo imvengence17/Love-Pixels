@@ -146,22 +146,23 @@
      ------------------------------------------------------------------------ */
   function computeTargetSize(img) {
     const isMobile = window.innerWidth <= 640;
-    const horizontalPad = isMobile ? 24 : 32;
-    const verticalReserve = isMobile ? 205 : 230;
+    const horizontalPad = isMobile ? 76 : 32;
+    const verticalReserve = isMobile ? 215 : 230;
 
     const maxW = Math.min(CONFIG.maxWidth || 540, window.innerWidth - horizontalPad);
     const maxH = Math.min(CONFIG.maxHeight || 660, window.innerHeight - verticalReserve);
-    const safeMaxW = Math.max(220, maxW);
-    const safeMaxH = Math.max(220, maxH);
+    const safeMaxW = Math.max(200, maxW);
+    const safeMaxH = Math.max(200, maxH);
 
     const ratio = Math.min(safeMaxW / img.width, safeMaxH / img.height);
     return {
-      width: Math.max(160, Math.round(img.width * ratio)),
-      height: Math.max(180, Math.round(img.height * ratio)),
+      width: Math.max(150, Math.round(img.width * ratio)),
+      height: Math.max(170, Math.round(img.height * ratio)),
     };
   }
 
   function processPortrait(img) {
+    if (!img || !img.width || !img.height) return;
     const { width, height } = computeTargetSize(img);
     state.logicalWidth = width;
     state.logicalHeight = height;
@@ -887,12 +888,27 @@
       copySurpriseBtn.addEventListener("click", () => {
         const url = surpriseLinkText.textContent;
         if (!url) return;
-        navigator.clipboard?.writeText(url).then(() => {
+        const onCopied = () => {
           copySurpriseBtn.textContent = "Copied!";
           setTimeout(() => {
             copySurpriseBtn.textContent = "Copy Link";
           }, 1800);
-        });
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(onCopied).catch(() => {});
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = url;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand("copy");
+            onCopied();
+          } catch (_) {}
+          document.body.removeChild(ta);
+        }
       });
     }
 
